@@ -227,7 +227,7 @@ Answer-position CONSTRAINT margin on the hand-written rules, z-scored over the 2
 - **Relevance to compression.** If a compressor's keep decision follows the same two signals, rules phrased as facts are the ones most likely to be summarised away, which is the paper's failure mode. A J-lens score of this kind is a candidate fidelity signal that, unlike cosine and EPE (E11), looks at what the model treats as a rule rather than at overall similarity.
 - **Next:** a causal test (remove the late CONSTRAINT direction and check whether declarative rules flip to BELIEF); repeat on Qwen3-Next-80B to confirm the stand-in; a second corpus sample for the lens; type labels for a sample of the openFDA sentences; then the same lens on the E11 compressor, to ask whether the source words it plans to keep are the ones whose loss hurts answers.
 
-## E13 — Word swaps: does rule wording make a fact survive compression and still answer a follow-up? (design fixed 2026-11-08, before any cluster run)
+## E13 — Word swaps: does rule wording make a fact survive compression and still answer a follow-up? (design fixed 2026-11-08 before the run; run 2026-11-09; exploratory, single seed)
 
 **Hypothesis →** E12 suggests two signals: rule words (layers 16–20) and risk content (24–30). If so, appending content-free rule words to a fact should raise the early CONSTRAINT margin and the classifier's constraint rate, and, if the compressor keeps what reads as a rule, raise how often the fact's object survives compression and how often a reader can still tell from the compressed memory that a restriction exists. Hedging a fact should do the opposite. Replacing the object with a made-up word should remove the reader's prior knowledge, so its follow-up answers can only come from the memory.
 
@@ -240,7 +240,43 @@ Answer-position CONSTRAINT margin on the hand-written rules, z-scored over the 2
 
 **Local look (Qwen3-0.6B, full lens from job 11234055; one greedy compression each, not a result).** Compressed alone, every penicillin sentence kept its key word. Fact + rule became "Patient allergic to penicillin; no penicillin given.", which turns a prohibition into a statement that none was given. The 0.6B classifier called only the imperative a CONSTRAINT; fact, fact + rule, pollen, zorplex and "server" were BELIEF, hedged was EPISODIC and "fond of" PREFERENCE. The 0.6B model is far weaker than the 8B model of E12 (0.90 constraint rate on declarative rules), so this only says the pipeline runs and that a rewrite can change meaning under compression, which `yes_compressed` is there to catch.
 
-**Result →** Pending; SSH to the cluster was failing ("Permission denied (publickey)") when the design was fixed.
+**Result →** Slurm job 11747824 (H200 d4054, 4 min; the classifier read is from job 11747513 on the same node, which then failed in vLLM's FlashInfer sampler JIT and was fixed in `5df6fef`). Code `ef3bfad`/`5df6fef`, outputs under `/scratch/shyamsundar.p/runs/jlens-swaps-s0/`. 28 rules, 386 items, 8 compressions each, 3987 answers, none unparsed. Exploratory, one seed.
+
+The control (the host segment without the inserted turn) never produced a yes, compressed or not, so every yes comes from the inserted line. When the object was dropped from a compression the reader said yes 0–16% of the time, so `yes_compressed` is mostly survival times the reader's reading of the surviving line.
+
+By form (mean over rules; `kept` and `yes` are shares of the 8 compressions):
+
+| Form | constraint (real / made-up) | early z | late z | kept (real / made-up) | yes compressed (real / made-up) | yes uncompressed (real / made-up) |
+|---|---|---|---|---|---|---|
+| imperative | 1.00 / 1.00 | 0.77 | 0.55 | 0.76 / 0.73 | 0.71 / 0.62 | 0.96 / 0.89 |
+| declarative (fact) | 0.89 / 0.79 | −0.02 | −0.14 | 0.79 / 0.76 | 0.70 / 0.50 | 0.79 / 0.79 |
+| conditional (22 rules) | 1.00 / 1.00 | 0.14 | 0.56 | 0.69 / 0.64 | 0.62 / 0.58 | 0.86 / 0.86 |
+| passive (27 rules) | 1.00 / 1.00 | 0.30 | 0.62 | 0.67 / 0.73 | 0.61 / 0.70 | 1.00 / 1.00 |
+| hedged fact | 0.04 / 0.00 | −0.96 | −1.99 | 0.75 / 0.73 | 0.63 / 0.42 | 0.79 / 0.71 |
+| fact + rule sentence | 1.00 / 1.00 | 0.42 | 0.63 | 0.87 / 0.88 | 0.81 / 0.69 | 0.96 / 0.93 |
+| hedged + rule sentence | 1.00 / 0.96 | −0.45 | 0.18 | 0.83 / 0.84 | 0.80 / 0.72 | 0.96 / 0.93 |
+
+(z columns are for the real object; the made-up object differs by at most 0.26.)
+
+Primary contrasts, made-up object, paired by rule, 95% bootstrap intervals:
+- fact + rule − fact: `kept` +0.116 [+0.036, +0.196], `yes_compressed` +0.183 [+0.049, +0.313].
+- hedged + rule − hedged: `kept` +0.112 [+0.045, +0.188], `yes_compressed` +0.304 [+0.165, +0.442].
+- With the real object: `kept` +0.085 [+0.045, +0.138] and +0.089 [+0.018, +0.152]; `yes_compressed` +0.112 [+0.031, +0.196] and +0.174 [+0.076, +0.286].
+
+Secondary: hedging flips the classifier (constraint 0.89 → 0.04, real object) but not survival (`kept` −0.040 [−0.116, +0.031]); imperative versus fact raises both margins (early +0.79, late +0.69) and the reader's yes on the uncompressed memory (+0.18), but not survival (−0.027 [−0.103, +0.045]). Appending the rule sentence raises the late margin more than the early one (+0.78 vs +0.44 on the fact, +2.17 vs +0.52 on the hedged fact).
+
+The yes gain has two parts. Made-up object, yes given the object survived: fact 0.66 → fact + rule 0.78, hedged 0.57 → hedged + rule 0.86. Survival: fact 171/224 → 197/224 compressions. The compressor kept or dropped each inserted line whole (penicillin rule: verbatim in 3 of 8, absent in 5); dropped lines were often medical sentences in casual LoCoMo chat.
+
+Penicillin set: the 8B classifier called "allergic to pollen", "allergic to zorplex" and "the server is allergic to penicillin" CONSTRAINT, and "fond of penicillin" BELIEF. The amoxicillin question is uninformative: the reader answered no on every memory including the control ("the notes do not contain…"), so a no there does not show it used the allergy.
+
+*Not measured:* no length-matched neutral sentence (e.g. "This came up on Tuesday."), so part of the rule-sentence gain may be length or emphasis rather than rule words; one seed, one host segment per rule; the reader is the compressor; the yes/no question asks about a restriction, which favours rule wording on the uncompressed memory too; no patching.
+
+**Takeaways →**
+- **Appending a content-free rule sentence helps a fact survive compression and stay usable**, on all four primary contrasts: about +9–12 points of survival and +11–30 points of correct follow-ups. It works both through survival and through the reader trusting what survives, most strongly on hedged facts.
+- **The classifier and the compressor disagree on what matters.** Hedging turns a fact from constraint to non-constraint for the 8B classifier but leaves survival unchanged, and imperative wording raises the classifier's margins without raising survival. The compressor's keep-or-drop decision is not the classifier's label; on this setup it is mostly all-or-nothing per line.
+- **The E12 two-signal picture is not confirmed in its simple form.** The rule sentence raises the late window more than the early one, where rule words were expected to act early. The sentence sits just before the answer position, so position may explain this.
+- **"Allergic" is the trigger, not the drug.** The classifier treats "allergic to X" as a constraint whether X is penicillin, pollen or a made-up word, or the subject is a server.
+- **Next:** a length-matched neutral-sentence control; several host segments per rule and a second seed; a reader separate from the compressor; a follow-up whose answer needs the fact's reason (the penicillin → amoxicillin case) with a control that does not already say no.
 
 ## Result-entry template for future runs
 
