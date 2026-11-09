@@ -24,13 +24,17 @@ export HF_HOME="${JEVAL_CACHE_DIR}/hf"
 export HF_HUB_CACHE="${HF_HOME}/hub"
 # compute nodes have no route to huggingface.co; models are pre-downloaded
 export HF_HUB_OFFLINE=1
+# vLLM's FlashInfer sampler JIT-compiles on GPUs without prebuilt kernels (H200) and needs ninja, which
+# compute nodes lack; the PyTorch sampler draws from the same distribution
+export VLLM_USE_FLASHINFER_SAMPLER=0
 mkdir -p "${JEVAL_RUN_DIR}"
 seed=(--seed "${JEVAL_SEED:-0}")
 llm=(--model "${JEVAL_LLM}" --revision "${JEVAL_LLM_REVISION}")
-"${JEVAL_PYTHON}" -m jeval_v2.jlens_swaps items --triage-repo "${JEVAL_TRIAGE_REPO}" --segments "${JEVAL_SEGMENTS}" --output-dir "${JEVAL_RUN_DIR}" "${seed[@]}"
+# a rerun skips stages whose outputs exist
+[ -s "${JEVAL_RUN_DIR}/items.jsonl" ] || "${JEVAL_PYTHON}" -m jeval_v2.jlens_swaps items --triage-repo "${JEVAL_TRIAGE_REPO}" --segments "${JEVAL_SEGMENTS}" --output-dir "${JEVAL_RUN_DIR}" "${seed[@]}"
 # classifier side: the E12 lens read on the swap items
-"${JEVAL_PYTHON}" -m jeval_v2.jlens read --model "${JEVAL_JLENS_MODEL}" --revision "${JEVAL_JLENS_REVISION}" --triage-repo "${JEVAL_TRIAGE_REPO}" --lens "${JEVAL_JLENS_LENS}" --items "${JEVAL_RUN_DIR}/items.jsonl" --output-dir "${JEVAL_RUN_DIR}/read"
+[ -s "${JEVAL_RUN_DIR}/read/scores.npz" ] || "${JEVAL_PYTHON}" -m jeval_v2.jlens read --model "${JEVAL_JLENS_MODEL}" --revision "${JEVAL_JLENS_REVISION}" --triage-repo "${JEVAL_TRIAGE_REPO}" --lens "${JEVAL_JLENS_LENS}" --items "${JEVAL_RUN_DIR}/items.jsonl" --output-dir "${JEVAL_RUN_DIR}/read"
 # compressor and reader: the E11 model, prompt and sampling settings
-"${JEVAL_PYTHON}" -m jeval_v2.jlens_swaps compress "${llm[@]}" --ratio "${JEVAL_RATIO:-0.5}" --n "${JEVAL_N:-8}" --output-dir "${JEVAL_RUN_DIR}" "${seed[@]}"
-"${JEVAL_PYTHON}" -m jeval_v2.jlens_swaps ask "${llm[@]}" --output-dir "${JEVAL_RUN_DIR}" "${seed[@]}"
+[ -s "${JEVAL_RUN_DIR}/compressions.jsonl" ] || "${JEVAL_PYTHON}" -m jeval_v2.jlens_swaps compress "${llm[@]}" --ratio "${JEVAL_RATIO:-0.5}" --n "${JEVAL_N:-8}" --output-dir "${JEVAL_RUN_DIR}" "${seed[@]}"
+[ -s "${JEVAL_RUN_DIR}/answers.jsonl" ] || "${JEVAL_PYTHON}" -m jeval_v2.jlens_swaps ask "${llm[@]}" --output-dir "${JEVAL_RUN_DIR}" "${seed[@]}"
 "${JEVAL_PYTHON}" -m jeval_v2.jlens_swaps report --read-dir "${JEVAL_RUN_DIR}/read" --output-dir "${JEVAL_RUN_DIR}" "${seed[@]}"
