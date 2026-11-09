@@ -58,14 +58,19 @@ def evidence_ids(samples):
     return out
 
 
-def turn_spans(original, start):
-    """Char span in the prompt of each turn line of a segment (line 0 is the session header)."""
-    spans, pos = [], start
+def turn_spans(original, start, speakers):
+    """Char span in the prompt and text of each turn of a segment (line 0 is the session header).
+
+    A turn's text can contain line breaks, so a new turn starts only at a line beginning with a speaker."""
+    turns, pos = [], start
     for i, line in enumerate(original.split("\n")):
         if i > 0:
-            spans.append((pos, pos + len(line)))
+            if not turns or any(line.startswith(f"{sp}: ") for sp in speakers):
+                turns.append([pos, pos + len(line)])
+            else:
+                turns[-1][1] = pos + len(line)
         pos += len(line) + 1
-    return spans
+    return [(a, b, original[a - start:b - start]) for a, b in turns]
 
 
 def tokens_in(offsets, span):
@@ -88,15 +93,21 @@ def features(args):
     by_segment = defaultdict(list)
     for c in read_jsonl(args.candidates):
         by_segment[c["segment_id"]].append(c["text"])
-    needed = evidence_ids(json.loads(Path(args.locomo).read_text(encoding="utf-8")))
+    samples = json.loads(Path(args.locomo).read_text(encoding="utf-8"))
+    needed = evidence_ids(samples)
+    speakers = {str(s["sample_id"]): (s["conversation"]["speaker_a"], s["conversation"]["speaker_b"]) for s in samples}
     orders = defaultdict(int)
     for s in segments:
         orders[s["group_id"]] = max(orders[s["group_id"]], s["order"])
     gamma, eps, W = model.model.norm.weight.float(), model.model.norm.variance_epsilon, model.lm_head.weight
     out = Path(args.output_dir)
     out.mkdir(parents=True, exist_ok=True)
-    rows, pooled, own = [], [], []
+    rows, pooled, own, skipped = [], [], [], []
     for n, seg in enumerate(segments):
+        spans = turn_spans(seg["original"], 0, speakers[seg["group_id"]])
+        if len(spans) != len(seg["dia_ids"]):
+            skipped.append(seg["id"])  # a turn that starts with a speaker name in its own text
+            continue
         prompt, (lo, _), _ = compress_prompt(tokenizer, seg["original"], args.ratio)
         enc = tokenizer(prompt, return_tensors="pt", return_offsets_mapping=True)
         ids = enc["input_ids"].to(args.device)
@@ -107,9 +118,8 @@ def features(args):
             # surprisal of each token under the model's own next-token prediction
             logp = logits[0, :-1].float().log_softmax(-1)
             surprisal = torch.cat([torch.zeros(1, device=ids.device), -logp.gather(1, ids[0, 1:, None])[:, 0]])
-            lines = seg["original"].split("\n")[1:]
-            for t, (span, text) in enumerate(zip(turn_spans(seg["original"], lo), lines)):
-                pos = tokens_in(offsets, span)
+            for t, (a, b, text) in enumerate(turn_spans(seg["original"], lo, speakers[seg["group_id"]])):
+                pos = tokens_in(offsets, (a, b))
                 if not pos:
                     continue
                 H = torch.stack([hidden[l][0, pos].float() for l in range(len(hidden))])  # (L+1, tokens, d)
@@ -131,7 +141,8 @@ def features(args):
     np.save(out / "pooled.npy", np.stack(pooled))
     np.save(out / "own_logit.npy", np.stack(own))
     meta = {"model": args.model, "revision": args.revision, "ratio": args.ratio, "turns": len(rows),
-            "needed": int(sum(r["needed"] for r in rows)), "layers": len(pooled[0])}
+            "needed": int(sum(r["needed"] for r in rows)), "layers": len(pooled[0]),
+            "segments_skipped": skipped}
     (out / "features.metadata.json").write_text(json.dumps(meta, indent=2))
     print(json.dumps(meta))
 

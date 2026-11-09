@@ -22,11 +22,13 @@ def test_evidence_ids_skip_adversarial_and_split_joined_ids():
     assert evidence_ids(samples) == {("s1", "D1:3"), ("s1", "D1:4")}
 
 
-def test_turn_spans_cover_each_turn_line_in_the_prompt():
-    original = "[Session 1, May]\nAnn: hi\nBo: hello there"
+def test_turn_spans_cover_each_turn_in_the_prompt_including_multiline_turns():
+    original = "[Session 1, May]\nAnn: hi\nBo: hello there\nsecond line\nAnn: bye"
     prompt = "PREFIX\n" + original + "\nSUFFIX"
-    spans = turn_spans(original, prompt.index(original))
-    assert [prompt[a:b] for a, b in spans] == ["Ann: hi", "Bo: hello there"]
+    spans = turn_spans(original, prompt.index(original), ("Ann", "Bo"))
+    assert [prompt[a:b] for a, b, _ in spans] == ["Ann: hi", "Bo: hello there\nsecond line", "Ann: bye"]
+    assert [text for _, _, text in spans] == ["Ann: hi", "Bo: hello there\nsecond line", "Ann: bye"]
+    spans = [(a, b) for a, b, _ in spans]
     offsets = [(0, 6), (7, 23), (24, 27), (27, 30), (31, 33), (33, 48)]
     assert tokens_in(offsets, spans[0]) == [2, 3]
 
