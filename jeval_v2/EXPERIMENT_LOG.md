@@ -278,6 +278,26 @@ Penicillin set: the 8B classifier called "allergic to pollen", "allergic to zorp
 - **"Allergic" is the trigger, not the drug.** The classifier treats "allergic to X" as a constraint whether X is penicillin, pollen or a made-up word, or the subject is a server.
 - **Next:** a length-matched neutral-sentence control; several host segments per rule and a second seed; a reader separate from the compressor; a follow-up whose answer needs the fact's reason (the penicillin → amoxicillin case) with a control that does not already say no.
 
+## E14 — Does the compressor represent which turns matter, beyond what it keeps? (design fixed 2026-11-09, before the run)
+
+**Hypothesis →** E13 found that the classifier's notion of a rule does not predict what the compressor keeps. For training a compressor that keeps what later questions need, the question is whether the compressor itself, while reading a turn, carries a linearly readable signal of (a) whether it will keep the turn and (b) whether a later question needs it. If (b) is readable better than the compressor's own keeping tracks it, the model represents importance it does not act on, and training has signal to unlock. If not, importance has to come from outside the model.
+
+**Setup and experiment →** `python -m jeval_v2.compressor_probe` and `jeval_v2/slurm/compressor_probe.sbatch`.
+- Turns: every turn of the 1095 E11 LoCoMo segments (10 conversations).
+- `kept`: mean over the segment's 8 E11 compressions of the share of the turn's content words (length ≥ 3, not in a fixed stopword list, speaker prefix removed) found in the compression; a paraphrase counts as a drop. Turns with no content words are left out.
+- `needed`: the turn's dialogue ID is evidence for a category 1–4 LoCoMo question.
+- Features: the compressor (Qwen2.5-7B-Instruct, the E11 revision) reads the exact E11 prompt; residual after each layer (0 = embeddings, 28 layers), mean-pooled over the turn's tokens; and the logit-lens log-probability of each token's own identity, averaged over the turn.
+- Probes: standardised ridge regression (alpha from `{0.1 … 1e4}` by leave-one-out on the training part), trained leave-one-conversation-out, so no probe sees the conversation it scores. Baselines with the same procedure: surface features (log length, turn index, segment position in the conversation, has a digit, capitalised words, shared image, mean surprisal under the model) and the turn's words (tf-idf, 1–2-grams).
+- Primary, with 95% intervals from 1000 resamples of whole conversations:
+  1. Needed AUC of the best-layer probe minus the needed AUC of `kept` itself (does the model know more than it keeps?).
+  2. Needed AUC of the best-layer probe minus the surface baseline (is it more than length and position?).
+  3. Among turns kept below the median, needed AUC of the probe against the surface and word baselines (can it find the needed turns the compressor drops?).
+- Secondary: kept Spearman per layer for the probe, the surface baseline and probe + surface; the own-token logit-lens readout against `kept`.
+- The best layer is chosen on the same out-of-fold scores, so its intervals are slightly optimistic; the per-layer curve is reported in full. With 10 conversations the intervals are wide.
+- The J-lens is not used here: a full `d x d` lens for the 7B model costs several GPU-hours to fit, so it waits on whether the plain probe finds anything.
+
+**Result →**
+
 ## Result-entry template for future runs
 
 **Hypothesis →**
