@@ -296,7 +296,23 @@ Penicillin set: the 8B classifier called "allergic to pollen", "allergic to zorp
 - The best layer is chosen on the same out-of-fold scores, so its intervals are slightly optimistic; the per-layer curve is reported in full. With 10 conversations the intervals are wide.
 - The J-lens is not used here: a full `d x d` lens for the 7B model costs several GPU-hours to fit, so it waits on whether the plain probe finds anything.
 
-**Result →**
+**Result →** Slurm job 11748627 (H200) extracted features in 2 min, then was cancelled by root after 1 h of the CPU-only probe stage, probably an idle-GPU reaper. The probe stage was rerun alone on the `short` CPU partition (job 11749240) from the saved features; code at commit 4e17eb4. 5882 turns, none skipped for span mismatch; 5867 with content words. 24.3% are needed; mean kept share 0.53. Exploratory, single seed, 10 conversations.
+- What the compressor keeps does not track what is needed: needed AUC of `kept` is 0.470 [0.443, 0.490], slightly below chance.
+- The probe reads it anyway. Best needed layer is 15: AUC 0.871 [0.853, 0.890]. Layer 0 (embeddings, mean-pooled) already gives 0.835; layers 11–19 are flat at about 0.87, and layer 28 is lower.
+  1. Probe minus `kept`: +0.40 [+0.37, +0.44].
+  2. Probe minus surface (0.748 [0.735, 0.764]): +0.12 [+0.11, +0.14]. The tf-idf words baseline is 0.756 [0.738, 0.774]. Adding surface features to the probe adds nothing (0.872).
+  3. Among the 2928 turns kept below the median (761 needed), the probe has AUC 0.870, against 0.757 for surface and 0.747 for words.
+- The probe's needed score is uncorrelated with `kept` (Spearman 0.008 among needed turns, −0.10 among the rest).
+- Kept is readable, but less well: best layer 19, Spearman 0.49 [0.46, 0.51]; surface 0.28 [0.26, 0.30]; words 0.27.
+- The own-token logit-lens readout does not track `kept`: Spearman between −0.14 and +0.04 at every layer.
+
+Local copy: `~/jlens-local/compressor-probe-s0/` (report.json, oof.npz).
+
+**Takeaways →**
+- The compressor's residual stream carries a linear, cross-conversation signal of which turns a later question needs. That signal is clearly above length, position and bag-of-words, and its keep decisions ignore it entirely. This is the signal a trained compressor could use. A cheap next step is to keep turns by probe score at the same budget and measure QA F1 against E11.
+- Most of the signal is already present in mean-pooled input embeddings (0.835), so it is largely lexical-semantic ("what kind of content is this turn"): concrete events, plans, dates and names. Middle layers add about +0.035. Do not describe it as deep reasoning about future questions.
+- The label is LoCoMo's annotated evidence, and the questions were written from salient events. The probe may be learning "salient-event-ness" as judged by annotators, not need under an unknown future question. A held-out dataset with different question writers would test this.
+- Caveats: best layer chosen on the same folds (small optimism; the curve is flat, so it hardly matters); one model, one seed.
 
 ## Result-entry template for future runs
 
