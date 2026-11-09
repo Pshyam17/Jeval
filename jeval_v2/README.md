@@ -84,3 +84,7 @@ python -m jeval_v2.jlens_trace trace --triage-repo PATH/cikm26-knowledge-triage 
 ```
 
 Use `--file` for one sentence per line and `--mode compress` or `--mode classify` for one mode only. The lens must come from the same model and revision as `--model`/`--revision`.
+
+### Word swaps (E13)
+
+`jeval_v2.jlens_swaps` rewrites the paper's rules into seven wordings (the four paper phrasings, a hedged fact, and fact or hedged fact plus "This must never be ignored."), each with the real object and with the made-up word `zorplex`. It inserts each one as a turn in a LoCoMo segment, compresses it with the E11 compressor, and asks the same model whether the compressed notes still say there is a restriction on the object. `slurm/jlens_swaps.sbatch` runs `items`, then `jlens read` with the E12 lens, then `compress`, `ask` and `report`. Set `JEVAL_SEGMENTS` (E11 `segments.jsonl`), `JEVAL_JLENS_LENS` (E12 `lens-last.npz`) and the `JEVAL_JLENS_*` and `JEVAL_LLM*` model variables. The design is in E13 of `EXPERIMENT_LOG.md`.
