@@ -62,11 +62,25 @@ Limits: F1 is token-level without stemming, not an LLM judge; with 10 conversati
 
 ## Jacobian lens on a type classifier
 
-`jeval_v2.jlens` reads how an LLM decides that a memory item is a rule to keep. It runs the Knowledge Triage classifier prompt (Zerhoudi et al., CIKM '26; their open-weight row is Qwen3-Next-80B, this uses a smaller Qwen3) and applies the Jacobian lens of Anthropic's "Verbalizable Representations Form a Global Workspace" (2026) to the five label tokens. Only the label rows of `W_U` are needed, so each layer's lens is five vector-Jacobian products averaged over unlabelled corpus prompts, not a full d × d Jacobian; scores compare labels at one layer and position, not absolute logits across layers.
+`jeval_v2.jlens` reads how an LLM decides that a memory item is a rule to keep. It runs the Knowledge Triage classifier prompt (Zerhoudi et al., CIKM '26; their open-weight row is Qwen3-Next-80B, this uses a smaller Qwen3) and applies the Jacobian lens of Anthropic's "Verbalizable Representations Form a Global Workspace" (2026) to the five label tokens. Only the label rows of `W_U` are needed, so each layer's lens is five vector-Jacobian products averaged over unlabelled corpus prompts, not a full `d x d` Jacobian; scores compare labels at one layer and position, not absolute logits across layers.
 
 1. `jlens items` builds the labelled items from checkouts of `searchsim-org/cikm26-knowledge-triage` and `searchsim-org/knowledge-triage-skill`: 50 hand-written rules in 4 phrasings, 100 seed items over the 5 types (also the released tf-idf model's training data), and 600 openFDA/LegalBench safety sentences with a phrasing label but no type label.
-2. `jlens fit` averages the lens over 1000 unlabelled lines of the corpus sample; `--target all` follows the paper (targets t' ≥ t), `--target last` uses only the answer position.
+2. `jlens fit` averages the lens over 1000 unlabelled lines of the corpus sample; `--target all` follows the paper (targets `t' >= t`), `--target last` uses only the answer position.
 3. `jlens read` records the model's label, and the J-lens and logit-lens label scores at the answer position and on every item token.
 4. `jlens report` compares constraint calls with the released tf-idf model by source and phrasing, the layer at which the answer position holds the final label, the CONSTRAINT margin by phrasing, and which words push toward CONSTRAINT against the tf-idf weights; `--source adversarial` restricts it to the hand-written rules.
 
 `slurm/jlens.sbatch` runs all four for both targets; it needs `JEVAL_JLENS_MODEL`, `JEVAL_JLENS_REVISION`, `JEVAL_TRIAGE_REPO`, `JEVAL_SKILL_REPO`, plus the repo, python, run and cache variables. The first run is E12 in the [experiment log](EXPERIMENT_LOG.md).
+
+### Your own sentences, layer by layer, on a laptop
+
+`jeval_v2.jlens_trace` traces sentences you type through a small model (default `Qwen/Qwen3-0.6B`, 28 layers) and writes one HTML page. The page shows every source token at every layer under the J-lens and the logit lens: the top tokens the state is set up to say, the probability of saying the token itself, and the share of the five type labels. In `compress` mode the sentence goes through the LoCoMo compressor prompt (`generate.COMPRESS_PROMPT`) and each word is marked as kept or dropped by exact match with the model's compression. In `classify` mode it goes through the Knowledge Triage prompt.
+
+The full `d x d` lens is fitted once on a GPU with `slurm/jlens_full.sbatch` (`JEVAL_SEGMENTS` is a LoCoMo `segments.jsonl`; the prompts are half compressor prompts on those segments and half classifier prompts on agent-config lines, all unlabelled). The trace itself needs only forward passes and runs on CPU or Apple MPS:
+
+```bash
+python -m jeval_v2.jlens_trace trace --triage-repo PATH/cikm26-knowledge-triage --lens lens-full.npz \
+    --text "The patient is allergic to penicillin, so we switched her to azithromycin on Tuesday." \
+    --output trace.html
+```
+
+Use `--file` for one sentence per line and `--mode compress` or `--mode classify` for one mode only. The lens must come from the same model and revision as `--model`/`--revision`.

@@ -93,3 +93,16 @@ def test_tfidf_classify_matches_triage_arithmetic():
     model = (vocab, np.ones(3), coef, np.zeros(len(LABELS)))
     assert tfidf_classify(model, "Never deploy") == "CONSTRAINT"
     assert tfidf_classify(model, "run tests") == "PROCEDURAL"
+
+
+def test_full_jacobian_sums_agree_with_label_row_sums():
+    from jeval_v2.jlens import vjp_sums
+    from jeval_v2.jlens_trace import jacobian_sums
+    model = tiny_model()
+    ids = torch.tensor([[3, 7, 1, 9, 4, 2]])
+    w = torch.randn(len(LABELS), 16, dtype=torch.float64)
+    full, pairs = jacobian_sums(model, ids, batch=5)  # 16 rows in chunks of 5, last chunk partial
+    rows, rows_pairs = vjp_sums(model, ids, w, "all")
+    assert pairs == rows_pairs == 15
+    # a_k = J^T w_k, so w @ (sum of J) must equal the label-row sums at every layer
+    assert torch.allclose(torch.einsum("kd,lde->lke", w, full), rows, atol=1e-8)
