@@ -1,0 +1,93 @@
+{
+ "segments": 1095,
+ "scored_candidates": 8760,
+ "distinct_per_segment": {
+  "mean": 7.384474885844749,
+  "share_all_8_distinct": 0.8410958904109589,
+  "share_at_most_4": 0.08584474885844749
+ },
+ "words_over_budget": {
+  "p10": 0.592964824120603,
+  "p25": 0.72,
+  "median": 0.8990506053479662,
+  "p75": 1.1389348785871964,
+  "p90": 1.4285714285714286,
+  "share_candidates_in_band": 0.5253424657534247,
+  "share_over_1_5x_budget": 0.06712328767123288
+ },
+ "in_band_per_segment": {
+  "mean": 4.2027397260273975,
+  "share_0": 0.13607305936073058,
+  "share_ge_2": 0.771689497716895
+ },
+ "best_of_k": {
+  "1": {
+   "mean_cosine_distance_of_cosine_pick": 0.04189809979913441,
+   "cosine_epe_agree": 1.0
+  },
+  "2": {
+   "mean_cosine_distance_of_cosine_pick": 0.03495537962543366,
+   "cosine_epe_agree": 0.9178082191780822
+  },
+  "3": {
+   "mean_cosine_distance_of_cosine_pick": 0.031880386888164365,
+   "cosine_epe_agree": 0.8621004566210045
+  },
+  "4": {
+   "mean_cosine_distance_of_cosine_pick": 0.030207154957671144,
+   "cosine_epe_agree": 0.8328767123287671
+  },
+  "5": {
+   "mean_cosine_distance_of_cosine_pick": 0.029059666966738767,
+   "cosine_epe_agree": 0.7972602739726027
+  },
+  "6": {
+   "mean_cosine_distance_of_cosine_pick": 0.028134055714629014,
+   "cosine_epe_agree": 0.7863013698630137
+  },
+  "7": {
+   "mean_cosine_distance_of_cosine_pick": 0.0274273691112048,
+   "cosine_epe_agree": 0.7753424657534247
+  },
+  "8": {
+   "mean_cosine_distance_of_cosine_pick": 0.026789662718228552,
+   "cosine_epe_agree": 0.7662100456621005
+  }
+ },
+ "segment_words_6_turns": {
+  "mean": 151.7324200913242,
+  "max": 379
+ },
+ "segment_size_alternatives": {
+  "4": {
+   "segments": 1571,
+   "mean_words": 108.18268618714195,
+   "max_words": 259,
+   "share_over_400_words": 0.0
+  },
+  "6": {
+   "segments": 1095,
+   "mean_words": 151.7324200913242,
+   "max_words": 379,
+   "share_over_400_words": 0.0
+  },
+  "8": {
+   "segments": 848,
+   "mean_words": 193.59787735849056,
+   "max_words": 478,
+   "share_over_400_words": 0.003537735849056604
+  },
+  "10": {
+   "segments": 699,
+   "mean_words": 233.1602288984263,
+   "max_words": 530,
+   "share_over_400_words": 0.05007153075822604
+  },
+  "12": {
+   "segments": 625,
+   "mean_words": 259.8192,
+   "max_words": 593,
+   "share_over_400_words": 0.1728
+  }
+ }
+}

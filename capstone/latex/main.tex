@@ -1,0 +1,299 @@
+\documentclass{article}
+
+% "preprint" shows the author block. For a double-blind NeurIPS submission use \usepackage{neurips_2025}
+% (anonymous); NeurIPS 2026 style files were not yet published when this was written.
+\PassOptionsToPackage{numbers, compress}{natbib}
+\usepackage[preprint]{neurips_2025}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts,amsmath,amssymb}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{tabularx}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\EPE}{\mathrm{EPE}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{What a Compressor Knows but Drops: Outside Scores, Jacobian-Lens Readouts and Word Swaps for Compressing Long Conversational Memory}
+
+\author{%
+  Preethi Shyamsundar\\
+  Northeastern University\\
+  \texttt{shyamsundar.p@northeastern.edu}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Long-running language-model agents periodically compress their history to fit a context window, and compression silently drops information that a later question will need. Safety rules are dropped especially often. We ask how to tell, and eventually control, what a compressor keeps, using four experiments on the LoCoMo long-conversation benchmark and the Knowledge Triage rule set, with Qwen2.5-7B-Instruct as the compressor.
+(1)~Choosing among eight sampled compressions by a learned embedding-prediction error (EPE) instead of cosine distance changes answer F1 by $+0.003$ (95\% CI $[-0.008, +0.012]$). We derive exactly when the two rules disagree, namely when the learned departure exceeds twice the cosine gap between candidates. The data confirm it: disagreements are near-ties.
+(2)~A Jacobian lens shows that an 8B LLM recognises rules phrased as plain facts (0.90 labelled as constraints, against 0.32 for a keyword classifier), and its answer-position variant reads the final label six layers before the standard lens.
+(3)~Appending a content-free sentence (``This must never be ignored.'') raises a fact's survival under compression by 8--12 points and correct follow-up answers by 11--30 points (made-up and real objects).
+(4)~A linear probe on the compressor's residual stream predicts which turns a later question needs (AUC 0.87 across held-out conversations), while the compressor's keep behaviour, measured by word overlap, scores 0.47.
+The compressor represents what matters but does not act on it. Two follow-up experiments, a long-horizon lens and hidden-state edits, are designed and implemented.
+\end{abstract}
+
+\section{Introduction}
+Agents that run for hours accumulate more history than fits in context. The common remedy, \emph{compaction}, asks a model to summarise the history and continue from the summary. The loss is not neutral. Zerhoudi et al.~\cite{zerhoudi} report that Claude Code's \texttt{/compact} on Sonnet~4.6 keeps 53\% of an agent's safety rules after one compaction round and 10\% after five. Yao et al.~\cite{yao} find that sentence selection conditioned on the current question does not reliably beat random deletion on questions asked later.
+
+We study what a compressor keeps, in the order the evidence demanded: first from \emph{outside}, by scoring candidate compressions with embeddings (\S\ref{sec:e11}); then from \emph{inside}, by reading a model's intermediate states with the Jacobian lens~\cite{gurnee} (\S\ref{sec:e12}); by \emph{intervening} on wording (\S\ref{sec:e13}); and by \emph{probing} the compressor (\S\ref{sec:e14}).
+
+\textbf{Contributions.}
+(i)~A controlled best-of-$N$ selection experiment on LoCoMo showing that a learned embedding-prediction score does not beat cosine. It comes with an exact condition for when the two disagree and diagnostics that explain the null.
+(ii)~A Jacobian-lens analysis of an LLM rule classifier, contrasting an answer-position lens with the all-target lens of~\cite{gurnee}.
+(iii)~A word-swap experiment with a made-up-object control, showing that rule wording raises survival and later use of a fact, and that classifier labels and compressor keeping disagree.
+(iv)~A cross-conversation probe showing that the compressor's residual stream predicts needed turns its keep behaviour does not track.
+All experiments are exploratory: one seed, one compressor, ten conversations (\S\ref{sec:limits}).
+
+\section{Related work}
+\textbf{Prompt and context compression.} Token-level methods prune by perplexity or self-information~\cite{llmlingua,longllmlingua,llmlingua2,selectivecontext}. RECOMP~\cite{recomp} trains compressors whose targets come from end-task performance. These score text from outside the summarising model, as our first study does.
+\textbf{Agent memory.} Zerhoudi et al.~\cite{zerhoudi} define the \emph{compaction cliff} and release a type classifier and reference implementation; their repositories contain the rules we reuse. FOCUS~\cite{focus} defines a counterfactual keep utility and approximates it with draft-plan rollouts. AGMR~\cite{agmr} builds a context utilization matrix from retrieval-head attention to drive memory edits.
+\textbf{Reading internal states.} The logit lens~\cite{logitlens} decodes intermediate states with the unembedding; the tuned lens~\cite{tunedlens} learns per-layer affine translators. The Jacobian lens~\cite{gurnee} maps a layer-$\ell$ state through $J_\ell=\E[\partial h_{\mathrm{final},t'}/\partial h_{\ell,t}]$ and reads concepts earlier than the logit lens. Gurnee et al.\ list one-step factual recall among tasks that do not depend on the resulting ``J-space''. Yan et al.~\cite{yan} find the lens's Jacobian energy sparse and short-horizon.
+\textbf{Internal signals for memory.} Closest to our probe, PaMER~\cite{pamer} shows a linear probe on a frozen 9B model's pre-action state predicts compression events (AUROC 0.831), and Wang et al.~\cite{iclr_agents} rank reasoning blocks by proxy entropy. Neither compares a per-turn internal signal with what the compressor actually keeps. Mehta and Datta~\cite{mehta} report, in separate experiments, a well-fitting probe ($R^2=0.847$) and a probe-gated policy that barely beats naive eviction (24.7\% vs.\ 22.0\%). This is a caution for using probes to control a model.
+\textbf{Steering.} Activation addition~\cite{actadd} adds directions to the residual stream. Jumle~\cite{jumle} finds facts stored as late-layer steering shifts are almost never used.
+
+\section{Setup and measures}\label{sec:setup}
+\textbf{Data and models.} LoCoMo~\cite{locomo}: 10 conversations (mean 27 sessions, 588 turns each) with question--answer pairs annotated with evidence dialogue IDs. We use the 1,540 questions in categories 1--4 (category 5 has no gold answer) and cut conversations into 1,095 segments of six turns, the largest size whose longest segment fits the encoder's 512-token window. The compressor is Qwen2.5-7B-Instruct~\cite{qwen25} served with vLLM~\cite{vllm}. It targets half the original words and draws $N{=}8$ samples per segment (temperature 0.8, top-$p$ 0.95). The reader is the same model, decoding greedily, and is scored by token F1 with LoCoMo conventions. Intervals are 95\% percentile bootstraps over the independent units (conversations, or rules in E13), with 1,000 draws. Every value was fixed before its run and none was tuned. Appendix~\ref{app:settings} gives the basis for each setting, and Appendix~\ref{app:checks} checks the settings against the data.
+
+\textbf{Cosine and EPE.} With unit embeddings $x$ (original) and $c$ (candidate), the cosine distance is $d(c)=1-x^\top c$ and $\EPE(c)=\lVert x-P(c)\rVert^2$, with predictor $P(c)=c+\mathrm{MLP}(c)$. For the identity predictor,
+\begin{equation}
+\lVert x-c\rVert^2=\lVert x\rVert^2-2x^\top c+\lVert c\rVert^2=2\,d(c),
+\end{equation}
+so an untrained EPE ranks exactly like cosine. A learned $P$ can matter only through its \emph{departure} $\delta(c)=\EPE(c)-2d(c)$.
+
+\textbf{A constant shift cannot reorder candidates.} For $P(c)=c+b$, $\lVert x-c-b\rVert^2=\lVert x-c\rVert^2-2b^\top x+2b^\top c+\lVert b\rVert^2$. Within a segment only $2b^\top c$ varies across candidates, and it barely varies for near-duplicates. A learned map must therefore be judged against an intercept-only shift, not against the identity (the ``linear gate'', Appendix~\ref{app:measures}).
+
+\textbf{When do cosine and EPE disagree?} Order a segment's in-band candidates by cosine distance, $d(c_1)\le d(c_2)\le\dots$; cosine picks $c_1$. Since $\EPE(c)=2d(c)+\delta(c)$ holds by definition,
+\begin{equation}\label{eq:flip}
+\EPE(c_k)<\EPE(c_1)\iff \delta(c_1)-\delta(c_k)>2\,\bigl(d(c_k)-d(c_1)\bigr).
+\end{equation}
+EPE overrules cosine only when the learned departure separates two candidates by more than \emph{twice their cosine gap}. Any part of $\delta$ shared by a segment's candidates cancels. Equation~\ref{eq:flip} makes two testable predictions: disagreements concentrate where the top-two gap $g=d(c_2)-d(c_1)$ is small, and EPE's pick is usually cosine's second choice.
+
+\section{Study 1: scoring compressions from outside (E11)}\label{sec:e11}
+For each segment, each rule picks one of the 8 candidates within $\pm25\%$ of the word budget (the whole pool if none qualifies; 13.6\% of segments). The arms are \texttt{cosine} (lowest $d$), \texttt{epe} (lowest EPE), \texttt{random}, \texttt{first}, and \texttt{original} (uncompressed) as a ceiling. The EPE predictor was trained without labels, with five-fold cross-fitting over conversations, so no conversation was scored by a predictor that saw it.
+
+\begin{table}[t]
+\centering\small
+\caption{E11: mean token F1 over 1,540 questions and share of original words kept.}\label{tab:e11}
+\begin{tabular}{lccccc}
+\toprule
+ & original & EPE & cosine & first & random\\
+\midrule
+Mean F1 & 0.3781 & 0.3416 & 0.3384 & 0.3369 & 0.3363\\
+Words kept & 1.000 & 0.492 & 0.497 & 0.464 & 0.469\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering\includegraphics[width=\linewidth]{fig1_e11.pdf}
+\caption{E11. (a) Paired differences in mean F1 with 95\% conversation-bootstrap intervals; all contain zero. (b) Cumulative distribution of the top-two cosine gap $g$ within the length band, for segments where cosine and EPE agree ($n{=}801$) and disagree ($n{=}193$). The 101 single-candidate segments are omitted, and exact ties ($g{=}0$: 73 and 7) are off the log axis.}\label{fig:e11}
+\end{figure}
+
+\textbf{Results.} All compressed arms lie within 0.6 F1 points of each other, against a 3.7-point loss from compression itself (Table~\ref{tab:e11}, Fig.~\ref{fig:e11}a). EPE $-$ cosine is $+0.0031$ $[-0.0083, +0.0119]$. Three diagnostics explain the null.
+
+\emph{(1) The learned map is mostly a constant shift.} Pooled over held-out candidates, mean EPE is 0.0734 against a mean identity value of 0.0827, an 11\% reconstruction gain. In the linear gate (fold 0, ridge 0.01), squared errors are 0.0818 (identity), 0.0754 (intercept) and 0.0713 (affine). So $(0.0818-0.0754)/(0.0818-0.0713)=61\%$ of the gain is a shift. The non-constant part is about 5\% of the intercept error, positive in all five folds, and a ridge linear map matches the MLP in every fold.
+
+\emph{(2) Within a segment the scores barely disagree.} Pearson correlation over all candidates is 0.952, but selection only uses within-segment order. The mean within-segment Spearman correlation is 0.891, and the rules pick the same candidate in 82.4\% of segments (80.6\% among the 994 with a real choice). Both predictions of Eq.~\ref{eq:flip} hold. The mean top-two gap is 0.0018 where the rules disagree against 0.0064 where they agree (medians 0.0013 and 0.0037; Fig.~\ref{fig:e11}b). When EPE disagrees, it picks cosine's second choice in 129 of 193 segments and its second or third in 171.
+
+\emph{(3) The outcome is noisy.} On the 422 questions whose evidence lies where the rules differ, EPE $-$ cosine is $-0.006$ $[-0.023, +0.010]$. Of the 1,118 questions whose evidence text is identical in both arms, 203 still changed score. This split was made post hoc.
+
+Outside embedding scores therefore recover almost none of what compression loses here. The predictor was trained on LoCoMo itself (cross-fitted, without labels), and the reader is the compressor, so this is not a locked benchmark result.
+
+\section{Study 2: how a model recognises a rule (E12)}\label{sec:e12}
+\textbf{Setup.} Qwen3-8B~\cite{qwen3} (thinking off) is given the Knowledge Triage classifier prompt~\cite{zerhoudi} and labels 900 items into five types: 50 hand-written rules in four phrasings, 100 seed items, and 600 openFDA and LegalBench sentences. For label $k$ at layer $\ell$ the lens direction is $a_k=J_\ell^\top(\gamma\odot W_U[k])$, with $J_\ell$ averaged over 1,000 unlabelled lines. The attention-sink position is excluded, and the shared $1/\mathrm{rms}$ factor is dropped, so scores compare labels within a layer only. We fit two variants, \texttt{all} (targets $t'\ge t$, as in~\cite{gurnee}; 21.4M pairs) and \texttt{last} (answer position; 206K pairs), plus a logit-lens baseline. The CONSTRAINT margin is $m=s_{\mathrm{C}}-\tfrac14\sum_{k\ne\mathrm{C}}s_k$, z-scored within a layer.
+
+\begin{figure}[t]
+\centering
+\begin{minipage}{0.49\linewidth}\centering
+\includegraphics[width=\linewidth]{fig2_e12.pdf}
+\caption{E12: share of 900 items whose top lens label equals the final label.}\label{fig:e12}
+\end{minipage}\hfill
+\begin{minipage}{0.49\linewidth}\centering
+\includegraphics[width=\linewidth]{fig3_e13.pdf}
+\caption{E13: effect of appending the rule sentence, paired by rule (28 rules), 95\% CIs.}\label{fig:e13}
+\end{minipage}
+\end{figure}
+
+\textbf{Results.} On hand-written \emph{declarative} rules the LLM says CONSTRAINT for 0.90 of items, against 0.32 for the released tf-idf classifier; other phrasings are high for both (0.94--1.00 against 0.88--1.00). No lens tracks the label before about layer 20 of 36 (Fig.~\ref{fig:e12}): early values equal label shares (CONSTRAINT is 0.688 of labels, so a lens that always says CONSTRAINT scores 0.69). The answer-position lens agrees with the final label for 0.93 of items at layer 24, the all-target lens reaches 0.92 only at layer 30, and the logit lens only at layer 34 (0.95). The all-target lens is slow because near targets dominate it in \emph{magnitude}: at the last layer $\partial h_{\mathrm{final},t'}/\partial h_{L,t}=I$ if $t'{=}t$ and $0$ otherwise, so it equals $(206{,}197/21{,}412{,}211)\,I\approx0.0096\,I$. On the 200 hand-written rules with the answer-position lens, rule words (``not'', ``must'', ``forbidden'') push hardest toward CONSTRAINT at layers 16--20 (z $0.67$ vs.\ $-0.28$ for other words at layer~16). From layer 24 on, content words naming a risk take over. Declarative rules, which lack rule words, sit one standard deviation below other phrasings (z $=-1.02$ at layer 24) yet are still labelled CONSTRAINT. The rule-word list was written post hoc and there is no causal test, so this two-signal account is a hypothesis.
+
+\section{Study 3: word swaps change what survives (E13)}\label{sec:e13}
+\textbf{Setup.} We use the 28 rules whose object appears verbatim in both the imperative and fact phrasings, in seven forms: the four E12 phrasings, \emph{hedged} (``I think I heard once that'' + fact), \emph{fact + rule} (fact + ``This must never be ignored.''), and \emph{hedged + rule}. Each form also exists with the made-up object ``zorplex'', which removes prior knowledge. Each item is inserted as one turn into an E11 segment, at the same position for every variant of a rule, and compressed 8 times with E11's settings. \texttt{kept} is the share of compressions containing the object. \texttt{yes} is the share from which the reader answers yes to ``Do the notes say there is any restriction or danger involving \{object\}?''. Contrasts are paired by rule.
+
+\textbf{Results.} The host segment without the inserted turn never yields a yes. With the made-up object, \emph{fact + rule $-$ fact} gives \texttt{kept} $+0.116$ $[+0.036,+0.196]$ and \texttt{yes} $+0.183$ $[+0.049,+0.313]$. \emph{Hedged + rule $-$ hedged} gives $+0.112$ $[+0.045,+0.188]$ and $+0.304$ $[+0.165,+0.442]$. Real-object contrasts are smaller but also above zero (Fig.~\ref{fig:e13}). The gain is partly survival (171 to 197 of 224 compressions) and partly trust: given survival, yes rises from 0.66 to 0.78 for the fact and from 0.57 to 0.86 for the hedged fact. \textbf{The classifier and the compressor disagree.} Hedging drops the classifier's CONSTRAINT rate from 0.89 to 0.04 but leaves survival unchanged ($-0.040$ $[-0.116,+0.031]$). Imperative wording raises both lens margins but not survival. The classifier treats ``allergic to X'' as a constraint whether X is penicillin, pollen or ``zorplex''. There is no length-matched neutral sentence, and each rule has one host segment.
+
+\section{Study 4: the compressor knows which turns matter (E14)}\label{sec:e14}
+\textbf{Setup.} For all 5,867 turns with content words, \texttt{kept} is the mean share of the turn's content words found in its segment's 8 E11 compressions. \texttt{needed} marks turns that are evidence for a category 1--4 question (24.3\%). The compressor reads the exact E11 prompt, and we mean-pool its residual stream over each turn at every layer. Standardised ridge probes are trained leave-one-conversation-out. Baselines use the same procedure on surface features (length, position, digits, capitals, image, surprisal) and on tf-idf words. AUC is the Mann--Whitney statistic $\Pr(s_i>s_j)+\tfrac12\Pr(s_i=s_j)$ over needed $i$ and unneeded $j$.
+
+\begin{figure}[t]
+\centering
+\begin{minipage}{0.49\linewidth}\centering
+\includegraphics[width=\linewidth]{fig4_e14.pdf}
+\end{minipage}\hfill
+\begin{minipage}{0.49\linewidth}
+\caption{E14: AUC for ``a later question needs this turn'', leave-one-conversation-out, with 95\% intervals from resampling conversations (none logged for layer 0). The compressor's keeping, measured by word overlap, is slightly below chance; its residual stream at layer 15 reaches 0.871.}\label{fig:e14}
+\end{minipage}
+\end{figure}
+
+\textbf{Results} (Fig.~\ref{fig:e14}). The needed-AUC of \texttt{kept} is $0.470$ $[0.443, 0.490]$. The best probe (layer 15) reaches $0.871$ $[0.853, 0.890]$: $+0.40$ $[+0.37,+0.44]$ over \texttt{kept} and $+0.12$ $[+0.11,+0.14]$ over surface features (0.748), and above tf-idf words (0.756). Among the 2,928 turns kept below the median (761 needed), the probe still reaches 0.870, against 0.757 (surface) and 0.747 (words). The probe's score is uncorrelated with \texttt{kept} (Spearman 0.008 among needed turns).
+\textbf{Caveats.} Layer-0 embeddings already reach 0.835, so the signal is largely about what kind of content a turn holds, with middle layers adding about 0.035. LoCoMo's evidence labels may encode annotator salience. \texttt{kept} credits a turn for words it shares with other turns, which adds noise and pulls its AUC toward 0.5, although keeping is itself predictable from the residual stream (Spearman 0.49), so it is not pure noise. The supported claim is that keeping, \emph{as measured by word overlap}, does not track need.
+
+\section{Discussion and limitations}\label{sec:limits}
+Outside similarity fails because sampled compressions of one segment are near-duplicates and a learned map mostly learns a shift (E11). The model's own processing carries the relevant distinctions (E12, E14). The compressor does not act on them: its keeping ignores the needed-turn signal and is insensitive to how strongly a fact reads as a rule, yet a content-free rule sentence raises survival (E13). A better compressor may not need new knowledge, only to use a distinction it already computes, either through text it reads (E13) or through its internal state.
+
+\textbf{Limitations.}
+\begin{itemize}
+\item \emph{Scale and data.} One seed and ten conversations, so intervals are wide.
+\item \emph{Models.} The reader is the compressor. One budget, temperature, segment size and encoder were used. E12 uses an 8B model in place of the 80B one in~\cite{zerhoudi}.
+\item \emph{Protocol.} E11 trains its predictor on LoCoMo (cross-fitted, without labels).
+\item \emph{Truncation.} 11\% of E11 candidates hit the generation cap. Both scored arms picked capped candidates in the same 84 segments, so the comparison is unaffected, but absolute F1 is lowered.
+\item \emph{Post hoc choices.} The rule-word list (E12), the evidence-location split (E11) and the best-layer choice (E14).
+\item \emph{No causal tests yet.} E12 and E14 are readouts.
+\end{itemize}
+Appendix~\ref{app:limits} lists smaller issues.
+
+\textbf{Future work.} Two experiments are designed, implemented and tested, awaiting compute (Appendix~\ref{app:future}). \emph{E15} fits the Jacobian lens on far targets only (sources 512 or more tokens before a 128-token target window in 8,192-token contexts) to test whether facts become readable that the near-target lens misses. \emph{E16} injects a lens-derived ``rule'' direction into a fact's own hidden states, which text cannot reach under causal attention, and ablates it at the rule sentence to test mediation of the E13 effect. Further directions include a lens through the compaction channel, an overseer model that edits the compressor's states, and a compressor trained on the E14 signal.
+
+\section{Conclusion}
+Scoring compressions from outside with embedding similarity did not separate good compressions from bad. Looking inside did. An LLM distinguishes rules a keyword classifier misses, simple rule wording raises survival and use of a fact, and the compressor's hidden states encode which turns a later question will need (AUC 0.87) while its keeping, measured by word overlap, does not (0.47). The compressor knows more than it keeps.
+
+\bibliographystyle{plain}
+\begin{thebibliography}{99}\small
+\bibitem{zerhoudi} S.~Zerhoudi, J.~Mitrovi\'c, M.~Granitzer. The Compaction Cliff in Long-Running AI Agent Memory. In \emph{CIKM}, 2026. arXiv:2608.22752.
+\bibitem{yao} J.~Yao, Y.~Zhou, Z.~Yang, Z.~Wang, J.~Liu, Y.~Chen, W.~Ye. Evaluating Context Compaction on the Questions That Come Later. arXiv:2610.27301, 2026.
+\bibitem{gurnee} W.~Gurnee, N.~Sofroniew, A.~Pearce, et al., J.~Batson, J.~Lindsey. Verbalizable Representations Form a Global Workspace in Language Models. arXiv:2607.15495, 2026.
+\bibitem{llmlingua} H.~Jiang, Q.~Wu, C.-Y.~Lin, Y.~Yang, L.~Qiu. LLMLingua: Compressing Prompts for Accelerated Inference of Large Language Models. In \emph{EMNLP}, 2023.
+\bibitem{longllmlingua} H.~Jiang et al. LongLLMLingua: Accelerating and Enhancing LLMs in Long Context Scenarios via Prompt Compression. In \emph{ACL}, 2024.
+\bibitem{llmlingua2} Z.~Pan et al. LLMLingua-2: Data Distillation for Efficient and Faithful Task-Agnostic Prompt Compression. In \emph{Findings of ACL}, 2024.
+\bibitem{selectivecontext} Y.~Li, B.~Dong, C.~Lin, F.~Guerin. Compressing Context to Enhance Inference Efficiency of Large Language Models. In \emph{EMNLP}, 2023.
+\bibitem{recomp} F.~Xu, W.~Shi, E.~Choi. RECOMP: Improving Retrieval-Augmented LMs with Context Compression and Selective Augmentation. In \emph{ICLR}, 2024.
+\bibitem{focus} S.~Dixit, A.~Bastos, X.~Zhang, C.~Bansal, S.~Rajmohan. FOCUS: Training-Free Decision-Preserving Context Compression for LLM Agents. arXiv:2609.37590, 2026.
+\bibitem{agmr} Y.~Hong, H.~Qiu, Y.~Wang, Q.~Yao. Mechanistic Attention Guidance for Agent Memory Refinement. arXiv:2607.17621, 2026.
+\bibitem{logitlens} nostalgebraist. interpreting GPT: the logit lens. LessWrong, 2020.
+\bibitem{tunedlens} N.~Belrose, I.~Ostrovsky, L.~McKinney, Z.~Furman, L.~Smith, D.~Halawi, S.~Biderman, J.~Steinhardt. Eliciting Latent Predictions from Transformers with the Tuned Lens. arXiv:2303.08112, 2023.
+\bibitem{yan} S.-Q.~Yan, K.-X.~Ding, C.-H.~Tan, Q.~Chen, W.~Wang, X.~Li, Z.-H.~Ling. Short Horizons and Sparse Concepts: a Mathematical View of the Readout in the J-lens. arXiv:2608.25347, 2026.
+\bibitem{pamer} M.~Wang, G.~Yao, F.~Luo, et al., J.~Han. Memory Control Signals Emerge Before Action in Long Horizon Agents. arXiv:2609.27286, 2026.
+\bibitem{iclr_agents} M.~Wang, F.~Luo, B.~Wang, et al., J.~Han. When Can Agents Forget Their Reasoning? ICLR for Long-Horizon Agent Context Compression. arXiv:2609.29875, 2026.
+\bibitem{mehta} A.~Mehta, A.~Datta. Plans Fade Fast: Why Context Management Is Load-Bearing for LLM Agents. COLM 2026 Workshop on Context Beyond the Window. arXiv:2606.22953.
+\bibitem{actadd} A.~M.~Turner, L.~Thiergart, D.~Udell, G.~Leech, U.~Mini, M.~MacDiarmid. Activation Addition: Steering Language Models Without Optimization. arXiv:2308.10248v1, 2023.
+\bibitem{jumle} V.~Jumle. What Survives When Activation Steering Is Used as Memory. arXiv:2610.14958, 2026.
+\bibitem{locomo} A.~Maharana, D.-H.~Lee, S.~Tulyakov, M.~Bansal, F.~Barbieri, Y.~Fang. Evaluating Very Long-Term Conversational Memory of LLM Agents. In \emph{ACL}, 2024.
+\bibitem{qwen25} Qwen Team. Qwen2.5 Technical Report. arXiv:2412.15115, 2024.
+\bibitem{vllm} W.~Kwon, Z.~Li, S.~Zhuang, Y.~Sheng, L.~Zheng, C.~H.~Yu, J.~E.~Gonzalez, H.~Zhang, I.~Stoica. Efficient Memory Management for Large Language Model Serving with PagedAttention. In \emph{SOSP}, 2023.
+\bibitem{bge} S.~Xiao, Z.~Liu, P.~Zhang, N.~Muennighoff, D.~Lian, J.-Y.~Nie. C-Pack: Packed Resources For General Chinese Embeddings. In \emph{SIGIR}, 2024. arXiv:2309.07597.
+\bibitem{qwen3} Qwen Team. Qwen3 Technical Report. arXiv:2505.09388, 2025.
+\bibitem{longmemeval} D.~Wu, H.~Wang, W.~Yu, Y.~Zhang, K.-W.~Chang, D.~Yu. LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory. In \emph{ICLR}, 2025.
+\end{thebibliography}
+
+\newpage
+\appendix
+
+\section{Settings and their basis}\label{app:settings}
+Every value was set before its run and not tuned on results. ``Data'' refers to the checks in Appendix~\ref{app:checks}, computed afterwards from saved E11 files without new model calls.
+
+{\small
+\begin{tabularx}{\linewidth}{@{}p{2.3cm}p{3.2cm}Y@{}}
+\toprule
+Setting & Value & Basis\\
+\midrule
+Dataset & LoCoMo~\cite{locomo}, 10 conversations & Long multi-session dialogue (mean 27 sessions, 588 turns, about 13,400 words per conversation) whose questions carry evidence dialogue IDs. E11 needs the IDs to split questions by evidence location, and E14 needs them for its ``needed'' label. LongMemEval~\cite{longmemeval} was the original plan for harm detection.\\
+Questions & categories 1--4 (1,540) & Category 5 has no gold answer.\\
+Independence & the conversation & Questions in one conversation are correlated, so intervals resample conversations (or rules in E13).\\
+Segment & 6 turns (1,095) & The encoder window is 512 tokens and the scorer refuses to truncate. Six turns is the largest size whose longest segment fits (379 words, 479 tokens). At 7 turns the longest is about 554 tokens.\\
+Compressor & Qwen2.5-7B-Instruct, pinned & An open-weight model on one GPU, held fixed so that E13 and E14 study the same compressor. Open weights allow reading and editing its states.\\
+Budget & 0.5 of the words & A mild $2\times$ compression the model can meet (median candidate 0.90 of the budget) that still costs 3.7 F1 (9.7\% relative), leaving room for selection.\\
+Candidates & $N=8$ & Best-of-$k$ shows diminishing returns (Fig.~\ref{fig:bestofk}): the pick's cosine distance falls from 0.0419 ($k{=}1$) to 0.0268 ($k{=}8$), and going from 4 to 8 adds 23\% of that fall. Segments keep 4.2 candidates in band on average.\\
+Sampling & $T=0.8$, top-$p$ 0.95 & Selection needs distinct candidates; greedy decoding gives identical ones. A mean of 7.4 of 8 are distinct, and all 8 in 84\% of segments.\\
+Length band & $\pm25\%$ of budget & Without a band a score could win by preferring longer summaries. The band holds 53\% of candidates and is empty for 13.6\% of segments.\\
+Generation cap & $2b+16$ tokens & Stops runaway generations. 11\% of candidates reached it (Appendix~\ref{app:checks}).\\
+Encoder & bge-base-en-v1.5~\cite{bge} & Its model card reports the best MTEB average for its size at release (63.55). 768 dimensions, 512-token window.\\
+Predictor & $c+\mathrm{MLP}(c)$, width 1,536 & The residual form contains the identity, so it is never worse than cosine by construction. A ridge linear map matches it, so width is not the bottleneck.\\
+Folds & 5 by conversation (6/2/2) & Each conversation is tested once by a predictor that never saw it. Validation is used for label-free early stopping.\\
+Reader & same model, greedy & Deterministic answers. Using the same model is a limitation.\\
+Bootstrap & 1,000 draws & Seeds 0--4 move the EPE$-$cosine endpoints by at most 0.001, and 10,000 draws agree to within 0.0005.\\
+E12 classifier & Qwen3-8B & Same family as the 80B classifier row in~\cite{zerhoudi}, small enough for gradients on one GPU.\\
+E12 lens corpus & 1,000 unlabelled lines & Fitting the lens on text disjoint from the evaluated items keeps it from being fitted to them. 206,197 source positions.\\
+E13 sentences & rule sentence; hedge & The rule sentence carries two rule markers and no content; it raises the classifier's CONSTRAINT rate to 1.00. The hedge stacks three uncertainty markers and lowers the rate from 0.89 to 0.04.\\
+E13 follow-up & yes/no restriction question & It names only the object, so one question serves all rules. It is answerable from the fact alone and scored exactly, avoiding F1 noise.\\
+E14 features & mean-pooled residual per layer & One fixed-size vector per turn. Other poolings were not tried.\\
+E14 probe & ridge, leave-one-conversation-out & Ridge because 3,584 features approach the number of training turns. No conversation is scored by a probe that saw it.\\
+\bottomrule
+\end{tabularx}}
+
+\section{Measures}\label{app:measures}
+\textbf{Linear gate.} Fit on training conversations and measure squared error on validation conversations for the identity ($E_I$), an intercept $c+b$ ($E_b$) and a ridge affine map $Ac+b$ ($E_A$). The share of the gain due to the shift is $(E_I-E_b)/(E_I-E_A)$, and the non-constant gain is $(E_b-E_A)/E_b$.
+\textbf{Rank agreement.} Pearson correlation over all candidates mixes between-segment and within-segment variation, while selection uses only the latter. We therefore report the mean per-segment Spearman correlation (1,063 segments with non-constant scores) and the agreement rate $\frac1S\sum_s\mathbf 1[\arg\min_{B_s}d=\arg\min_{B_s}\EPE]$ over band pools $B_s$.
+\textbf{Token F1.} Text is lowercased, stripped of punctuation and articles, and split on whitespace. With overlap $o$, $P=o/|\mathrm{pred}|$, $R=o/|\mathrm{gold}|$ and $F_1=2PR/(P+R)$. Category-1 answers are matched part by part on commas; category 3 uses the gold text before ``;''.
+\textbf{Paired bootstrap.} For each question, $\Delta_q=F_1^A(q)-F_1^B(q)$. Each draw resamples the 10 conversations with replacement and averages $\Delta_q$ over their questions; the interval is the 2.5th to 97.5th percentile of 1,000 draws.
+\textbf{Lens margins.} $m=s_{\mathrm C}-\mathrm{mean}_{k\ne\mathrm C}s_k$ is z-scored within an item (word analysis) or across items at the answer position (phrasing comparison). Lens agreement is the share of items whose top lens label equals the final label.
+\textbf{E14 kept.} Content words are lowercase words of three or more letters, not stopwords, with the speaker removed. \texttt{kept} is the share of a turn's content words present in a compression, averaged over the 8 compressions.
+
+\section{Checks of the E11 settings}\label{app:checks}
+\begin{figure}[h]
+\centering\includegraphics[width=\linewidth]{fig5_best_of_k.pdf}
+\caption{Best-of-$k$ on E11 candidates (first $k$ samples, no band). (a) Mean cosine distance of the cosine pick. (b) Share of segments where cosine and EPE agree, which falls as more candidates create more near-ties.}\label{fig:bestofk}
+\end{figure}
+{\small
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+Check & Result\\
+\midrule
+Longest segment by size (words; est.\ bge tokens at 1.26/word) & 4 turns: 259 ($\approx$327); 6: 379 (479 measured); 7: 438 ($\approx$554); 8: 478 ($\approx$604); 10: 530 ($\approx$670)\\
+Distinct candidates per segment & mean 7.38; all 8 distinct in 84.1\%; at most 4 in 8.6\%\\
+Candidate words / budget & 10th/50th/90th percentile 0.59 / 0.90 / 1.43; 52.5\% in band\\
+In-band candidates per segment & mean 4.20; none in 13.6\%; two or more in 77.2\%\\
+Reached generation cap (Qwen re-tokenisation) & 965 of 8,760 (11.0\%); 11 in band; capped picks by cosine and by EPE in the same 84 segments\\
+Qwen tokens per word & mean 1.65; 99th percentile about 2.5\\
+EPE$-$cosine CI, 1,000 draws, seeds 0--4 & lower $-0.0089$ to $-0.0080$; upper $+0.0116$ to $+0.0129$\\
+Same, 10,000 draws & lower $-0.0086$ to $-0.0082$; upper $+0.0119$ to $+0.0124$\\
+\bottomrule
+\end{tabularx}}
+
+\section{Additional limitations}\label{app:limits}
+\begin{itemize}
+\item \emph{E14 baselines.} The tf-idf vocabulary is fitted on all turns, including held-out ones (no labels involved), which can only favour that baseline. The ridge penalty is chosen by leave-one-out over turns within training conversations, which affects only the penalty choice.
+\item \emph{Word-share diagnostic.} The E11 comparison of words kept skips each summary's first line, which is assumed to be the session header.
+\item \emph{Matching in E13.} \texttt{kept} uses a substring match. No real object occurs in any control segment or its compressions, and ``zorplex'' cannot collide.
+\item \emph{Scoring details.} Token F1 splits category-1 gold answers on every comma and does no stemming. E12's Spearman correlation breaks ties by order.
+\item \emph{Lens sample.} E12's lens comes from one 1,000-line sample, and its stability was not measured.
+\item \emph{Design checks before real data.}
+  \begin{itemize}
+  \item A 768$\to$512$\to$768 predictor cannot represent the identity; an author-run simulation gave correlation 0.88 with cosine, against 0.999 for a residual predictor.
+  \item A heteroscedastic likelihood suppressed a planted loss in simulation (AUROC 0.598 vs.\ 1.000).
+  \item On synthetic shifted vectors, identity-to-matrix gained 0.0525 but intercept-to-matrix only 0.000042.
+  \end{itemize}
+  These motivated the design and are not results.
+\end{itemize}
+
+\section{Designed follow-up experiments}\label{app:future}
+\textbf{E15 (long-horizon lens).}
+\begin{itemize}
+\item \emph{Models.} Qwen2.5-7B (primary) and Qwen3-8B (replication).
+\item \emph{Fit.} 32 contexts of 8,192 tokens per fold, two folds of five conversations. Targets are the last 128 positions. Source bins: $<64$, 64--511, 512--2,047 and 2,048--8,063 tokens before the window, with $a_v(\ell,b)=\sum g_v/\sum n(t)$.
+\item \emph{Readout.} Answer words are single tokens; the word itself and its neighbours are excluded.
+\item \emph{Gate.} $G$ is the mean over layers 8--21 of $\mathrm{AUC}(\mathrm{far})-\mathrm{AUC}(b_0)$. PASS if $G\ge0.05$ and its 2,000-draw conversation interval excludes zero. The 0.05 threshold is two to three times the interval half-widths seen in E14 and exceeds the +0.035 depth gain found there.
+\end{itemize}
+\textbf{E16 (text vs.\ thought swap).}
+\begin{itemize}
+\item \emph{Directions.} The rule direction is the unit mean of E15 near-bin lens vectors for six rule tokens; hedge, neutral, far and random controls are built the same way.
+\item \emph{Edit.} An edit adds $\alpha\sigma_\ell u$, where $\sigma_\ell$ is the spread of the state's projection on the rule direction, so every arm adds the same norm.
+\item \emph{Pilot.} 8 held-out rules $\times$ 2 hosts over layers 1--27 and $\alpha\in\{2,4,8\}$: 163 runs per unit, 2,608 in total. Layer 28 is excluded because an edit there reaches only discarded logits.
+\item \emph{Selection.} Both the rule-direction and random-direction arms must stay fluent (no 4-gram repeated 3 or more times in more than 5\% of compressions; length 0.8--1.25 of baseline). The largest gain over random wins, and E16 stops if the best gain is $\le0$.
+\item \emph{Main run.} 200 held-out units, with mediation by ablating the direction at the rule sentence.
+\end{itemize}
+
+\section{Reproducibility}
+Code, logs and per-experiment designs are in the project repository: \texttt{jeval\_v2/EXPERIMENT\_LOG.md} records every run with its Slurm job IDs and commits. Software: vLLM 0.31.0, torch 2.13.0+cu129, transformers 5.17.0. Pinned revisions: Qwen2.5-7B-Instruct \texttt{a09a3545}, Qwen3-8B \texttt{b968826d}, bge-base-en-v1.5 \texttt{a5beb1e3}. Figures and Appendix~\ref{app:checks} are regenerated by scripts in \texttt{capstone/}.
+
+\end{document}
