@@ -236,7 +236,7 @@ def make_runs(args):
             raise SystemExit("--locomo is required for the main stage")
         selection = json.loads((Path(args.output_dir) / "pilot" / "selection.json").read_text())
         if selection.get("stop"):
-            raise SystemExit("the pilot found no (layer, alpha) within the fluency limits; revise the design first")
+            raise SystemExit(f"the pilot stopped E16: {selection.get('stop_reason', 'no cell passed')}; revise the design first")
     runs, controls = rule_runs(args.stage, rules, segments, args.seed, layers, selection)
     summary = {"stage": args.stage, "rule_runs": len(runs), "controls": len(controls)}
     if args.stage == "main":
@@ -387,6 +387,11 @@ def run_measures(texts, key):
             "words": float(np.mean([len(t.split()) for t in texts]))}
 
 
+def fluency(units, base, us, d):
+    return {"degenerate": float(np.mean([units[u][d]["degenerate"] for u in us])),
+            "length_ratio": float(np.mean([units[u][d]["words"] / max(base[u]["words"], 1) for u in us]))}
+
+
 def select(args):
     out = Path(args.output_dir) / "pilot"
     texts = by_run(read_jsonl(out / "compressions.jsonl"))
@@ -410,18 +415,21 @@ def select(args):
                       "kept_c": float(np.mean([units[u]["c"]["kept"] for u in us])),
                       "kept_r": float(np.mean([units[u]["r"]["kept"] for u in us])),
                       "kept_baseline": float(np.mean([base[u]["kept"] for u in us])),
-                      "degenerate_c": float(np.mean([units[u]["c"]["degenerate"] for u in us])),
-                      "length_ratio_c": float(np.mean([units[u]["c"]["words"] / max(base[u]["words"], 1) for u in us]))})
-    ok = [row for row in table if row["degenerate_c"] <= MAX_DEGENERATE
-          and LENGTH_RANGE[0] <= row["length_ratio_c"] <= LENGTH_RANGE[1]]
-    result = {"runs_compressed": len(runs), "rule": "max gain = kept(inject c) - kept(inject r) among cells within the fluency limits; "
-                      "ties: smaller alpha, then earlier layer",
-              "limits": {"max_degenerate": MAX_DEGENERATE, "length_ratio": LENGTH_RANGE}, "table": table}
+                      **{f"{k}_{d}": v for d in ("c", "r") for k, v in fluency(units, base, us, d).items()}})
+    # both arms must pass: a random injection that breaks the text would make the gain look bigger than it is
+    ok = [row for row in table if all(row[f"degenerate_{d}"] <= MAX_DEGENERATE
+                                      and LENGTH_RANGE[0] <= row[f"length_ratio_{d}"] <= LENGTH_RANGE[1] for d in ("c", "r"))]
+    result = {"runs_compressed": len(runs), "rule": "max gain = kept(inject c) - kept(inject r) among cells where both the c and r "
+                      "arms are within the fluency limits; ties: smaller alpha, then earlier layer; stop if no cell passes "
+                      "or the best gain is <= 0",
+              "limits": {"max_degenerate": MAX_DEGENERATE, "length_ratio": LENGTH_RANGE, "min_gain": "> 0"}, "table": table}
     if not ok:
-        result["stop"] = True
+        result.update(stop=True, stop_reason="no cell meets the fluency limits in both the c and r arms")
     else:
         best = max(ok, key=lambda row: (row["gain"], -row["alpha"], -row["layer"]))
         result.update(layer=best["layer"], alpha=best["alpha"], gain=best["gain"])
+        if not best["gain"] > 0:
+            result.update(stop=True, stop_reason=f"best gain {best['gain']:.3f} <= 0: the concept direction does no better than a random one")
     (out / "selection.json").write_text(json.dumps(result, indent=2))
     print(json.dumps({k: v for k, v in result.items() if k != "table"}))
 

@@ -10,8 +10,8 @@ from pathlib import Path
 import numpy as np
 
 SKIP_CATEGORY = 5  # adversarial questions have no gold answer
-ARMS = ("first", "random", "cosine", "epe")
-COMPARISONS = (("epe", "cosine"), ("epe", "random"), ("cosine", "random"), ("epe", "first"))
+ARMS = ("first", "random", "cosine", "epe")  # STALE: EPE only (E11)
+COMPARISONS = (("epe", "cosine"), ("epe", "random"), ("cosine", "random"), ("epe", "first"))  # STALE: EPE only (E11)
 
 
 def read_jsonl(path):
@@ -27,6 +27,7 @@ def write_jsonl(path, rows):
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+# STALE: EPE only (E11); see jeval_v2/STALE.md
 def pair_id(segment_id, cand):
     return f"{segment_id}#{cand}"
 
@@ -58,6 +59,7 @@ def segment_sample(sample, turns):
     return segments
 
 
+# STALE: EPE only (E11); see jeval_v2/STALE.md
 def fold_splits(groups, folds, fold):
     """Whole conversations per split: test fold, next fold validation, rest train."""
     groups = sorted(set(groups))
@@ -69,6 +71,7 @@ def fold_splits(groups, folds, fold):
             for i, group in enumerate(groups)}
 
 
+# STALE: EPE only (E11); see jeval_v2/STALE.md
 def build_pairs(segments, candidates, folds, fold):
     split = fold_splits([s["group_id"] for s in segments], folds, fold)
     by_id = {s["id"]: s for s in segments}
@@ -80,6 +83,7 @@ def build_pairs(segments, candidates, folds, fold):
     return pairs
 
 
+# STALE: EPE only (E11); see jeval_v2/STALE.md
 def eligible(pool, budget_words, tolerance):
     """Candidates inside the length band, so neither score can win by being longer."""
     low, high = budget_words * (1 - tolerance), budget_words * (1 + tolerance)
@@ -87,6 +91,7 @@ def eligible(pool, budget_words, tolerance):
     return (inside, False) if inside else (pool, True)
 
 
+# STALE: EPE only (E11); see jeval_v2/STALE.md
 def select(segments, candidates, scores, ratio, tolerance, seed):
     by_segment = defaultdict(list)
     for cand in candidates:
@@ -150,6 +155,7 @@ def score_answer(prediction, gold, category):
     return f1(prediction, gold)
 
 
+# STALE: EPE only (E11); see jeval_v2/STALE.md
 def report(rows, bootstrap=1000, seed=0):
     by_arm = defaultdict(dict)
     for row in rows:
@@ -195,12 +201,14 @@ def run_segment(args):
                       "max_words": max(s["words"] for s in segments)}))
 
 
+# STALE: EPE only (E11); see jeval_v2/STALE.md
 def run_make_pairs(args):
     pairs = build_pairs(read_jsonl(args.segments), read_jsonl(args.candidates), args.folds, args.fold)
     write_jsonl(args.output, pairs)
     print(json.dumps({"fold": args.fold, "pairs": len(pairs), "by_split": dict(Counter(p["split"] for p in pairs))}))
 
 
+# STALE: EPE only (E11); see jeval_v2/STALE.md
 def run_select(args):
     scores = {}
     for path in args.scores:
@@ -217,6 +225,7 @@ def run_select(args):
     print(json.dumps(stats, indent=2))
 
 
+# STALE: EPE only (E11); see jeval_v2/STALE.md
 def run_report(args):
     rows = []
     for row in read_jsonl(args.predictions):

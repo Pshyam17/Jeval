@@ -1,3 +1,4 @@
+# STALE (marked 2026-12-14): EPE-vs-cosine side study (E00-E11). Nothing on the E15/E16 compressor path uses this. See jeval_v2/STALE.md.
 """Per-fold predictor check: validation curve against the identity, then the label-free linear gate."""
 import argparse
 import json

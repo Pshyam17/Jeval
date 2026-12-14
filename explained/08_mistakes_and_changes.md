@@ -337,7 +337,7 @@ horizon:  average over targets in a far WINDOW, split by source distance
 
 ## Part D — Code bugs caught before the cluster, and infrastructure lessons
 
-All of these were caught by the unit tests (65 pass now), the laptop smoke run, or reading the code again. D16–D26 were found by the chapter writers while explaining the code line by line, which turned out to be a good code review.
+All of these were caught by the unit tests (67 pass now), the laptop smoke run, or reading the code again. D16–D26 were found by the chapter writers while explaining the code line by line, which turned out to be a good code review.
 
 | # | Bug | Consequence if it had shipped | Fix |
 |---|---|---|---|
@@ -367,6 +367,7 @@ All of these were caught by the unit tests (65 pass now), the laptop smoke run, 
 | D24 | E16 `select` with some runs not yet compressed | One NaN cell mean made the whole table NaN, so the pilot "stopped" | Uncompressed runs skipped |
 | D25 | Compression prompt left Qwen3's thinking on | The smoke model spent its whole budget inside `<think>` | `enable_thinking=False` (Qwen2.5's prompt unchanged) |
 | D26 | Watcher: one failed `squeue` ended the wait; restarting could submit a duplicate; an impossible memory minimum waited forever without a word | Watcher quits mid-job; two jobs writing one folder; a silent hang | All three fixed and dry-run tested (see [07](07_hpc_grab_and_smoke_tests.md)) |
+| D27 | E16 pilot selection: fluency limits checked only the concept arm, and no minimum gain (the smoke run picked a cell with gain −0.33) | A random push that wrecks the text inflates `c − r`; a negative-gain cell would still go to the main run | Both arms must pass the limits; best gain ≤ 0 stops E16 with a reason. Two tests added; design.md marked "changed before any run" |
 
 ### Infrastructure lesson: "idle or mixed" does not mean "a GPU is free"
 

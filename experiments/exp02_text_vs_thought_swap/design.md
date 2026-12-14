@@ -50,10 +50,12 @@ Edits apply only to the prompt's own tokens. Generated tokens are not edited, so
   - `length ratio`: mean compression words over the baseline's.
   - `degenerate`: the share of compressions in which some word 4-gram occurs 3 or more times.
 - **Selection rule (fixed now).**
-  1. Among (l, alpha) whose rule arm has `degenerate <= 0.05` and a length ratio in [0.8, 1.25], choose the one with the largest mean `kept(inject c) − kept(inject r)`. Ties go to the smaller alpha, then the earlier layer.
+  1. Among (l, alpha) where **both** the concept arm inject(c) and the random arm inject(r) have `degenerate <= 0.05` and a length ratio in [0.8, 1.25], choose the one with the largest mean `kept(inject c) − kept(inject r)`. Ties go to the smaller alpha, then the earlier layer. *(Changed before any run: the limits used to apply to the concept arm only. A random injection that wrecks the text would lower `kept(inject r)` and make the gain look bigger than the concept deserves.)*
   2. If no (l, alpha) meets the fluency limits, the run stops and the design is revised before the main run.
-  3. The choice `(l*, alpha*)` is written to `selection.json` with the full pilot table.
-  4. The main run uses only that choice.
+  3. If the best gain is ≤ 0, the run also stops: the concept direction does no better than a random direction of the same size, so there is nothing for the main run to test. *(Added before any run. The laptop smoke test's pilot picked a cell with gain −0.33, so this case is real.)*
+  4. A0 check, decided from the baseline alone before any gain is read: if the unedited baseline's own `degenerate` rate is above 0.05, the 0.05 limit is too strict for this model; the limit is then reset relative to the baseline and the change is recorded here.
+  5. The choice `(l*, alpha*)`, or the stop and its reason, is written to `selection.json` with the full pilot table (fluency for both arms).
+  6. The main run uses only that choice.
 
 ## Main-run arms (per unit; "fact tokens" = the inserted turn's text after the speaker prefix)
 | Arm | Text | Edit |

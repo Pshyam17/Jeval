@@ -1,3 +1,4 @@
+# STALE (marked 2026-12-14): EPE-vs-cosine side study (E00-E11). Nothing on the E15/E16 compressor path uses this. See jeval_v2/STALE.md.
 """Strict data contract: one candidate compression per original segment."""
 import json
 from pathlib import Path

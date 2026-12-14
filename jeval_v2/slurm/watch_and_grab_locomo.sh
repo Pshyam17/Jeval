@@ -1,4 +1,5 @@
 #!/bin/bash
+# STALE (marked 2026-12-14): replaced by experiments/hpc/grab.sh (GPU tiers, adoption, retries). See jeval_v2/STALE.md.
 # Polls sinfo every POLL_SEC until an A100/H200 node is idle or mixed, then submits the
 # LoCoMo compress -> folds -> QA chain pinned to that GPU type and exits.
 # Export the JEVAL_* variables first, then:

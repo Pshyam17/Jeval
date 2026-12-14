@@ -550,6 +550,11 @@ Selected: `(1, 2.0)`, gain 0.5.
 Why `c − r` and not `c − A0`? Because `c − r` subtracts "any push of this size at this
 layer" and keeps only what is specific to the rule direction.
 
+> **Update (Dec 14, before any run):** the first two risks below are now rules. Step 1 checks
+> **both** arms (`degenerate_r`, `length_ratio_r` are in the table), and a best gain ≤ 0 writes
+> `{"stop": true, "stop_reason": ...}` so the main run refuses to start. The third (A0's own
+> degenerate rate) is a written check in design.md, decided from the baseline before any gain is read.
+
 Three things worth knowing about this rule (risks, not bugs):
 
 - **The fluency limits look only at the rule arm.** A cell where *random* injection

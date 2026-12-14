@@ -195,6 +195,47 @@ def test_select_picks_largest_gain_within_fluency(tmp_path):
     assert (result["layer"], result["alpha"]) == (1, 2.0) and result["gain"] == pytest.approx(0.5)
 
 
+def run_select(tmp_path, cells):
+    """cells: {(layer, alpha): (c_texts, r_texts)}; two units, same texts for both."""
+    out = tmp_path / "pilot"
+    out.mkdir(parents=True, exist_ok=True)
+    runs, comps = [], []
+
+    def add(rid, unit, arm, texts):
+        runs.append({"id": rid, "unit": unit, "arm": arm, "key": "zorplex"})
+        comps.extend({"id": rid, "cand": c, "text": t} for c, t in enumerate(texts))
+
+    for u in ("u1", "u2"):
+        add(f"{u}:A0", u, "A0", ["nothing here today at all"] * 2)
+        for (l, a), (c, r) in cells.items():
+            add(f"{u}:c{l}", u, f"inject_c_l{l}_a{a}", c)
+            add(f"{u}:r{l}", u, f"inject_r_l{l}_a{a}", r)
+    (out / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in runs))
+    (out / "compressions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in comps))
+
+    class A:
+        output_dir = str(tmp_path)
+
+    select(A)
+    return json.loads((out / "selection.json").read_text())
+
+
+def test_select_requires_random_arm_within_fluency(tmp_path):
+    ok, bad, none = "the zorplex note kept here", "blah blah blah blah " * 3, "nothing here today at all"
+    result = run_select(tmp_path, {(1, 2): ([ok, ok], [none, none]),   # gain 1, both arms fluent
+                                   (2, 2): ([ok, ok], [none, ok])})    # gain 0.5, both arms fluent
+    result_bad = run_select(tmp_path / "b", {(1, 2): ([ok, ok], [bad, bad]), (2, 2): ([ok, ok], [none, ok])})
+    assert result["layer"] == 1 and not result.get("stop")
+    assert (result_bad["layer"], result_bad["gain"]) == (2, pytest.approx(0.5))
+    assert result_bad["table"][0]["degenerate_r"] == 1.0
+
+
+def test_select_stops_when_best_gain_not_positive(tmp_path):
+    ok, none = "the zorplex note kept here", "nothing here today at all"
+    result = run_select(tmp_path, {(1, 2): ([none, ok], [ok, ok]), (2, 2): ([ok, none], [none, ok])})
+    assert result["stop"] and "<= 0" in result["stop_reason"] and result["gain"] == 0.0
+
+
 def test_degenerate_and_gate():
     assert degenerate("a b c d a b c d a b c d") and not degenerate("one two three four five")
     ci = lambda d, lo, hi: {"kept": {"diff": d, "interval_95": [lo, hi]}}

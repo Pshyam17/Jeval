@@ -1,3 +1,4 @@
+# STALE (marked 2026-12-14): EPE-vs-cosine side study (E00-E11). Nothing on the E15/E16 compressor path uses this. See jeval_v2/STALE.md.
 """Where cosine and EPE pick different candidates: what differs, and the questions whose evidence lies there.
 
 Post hoc and secondary: the split by evidence location was chosen after the E11 result, and it uses
