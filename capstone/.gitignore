@@ -1,0 +1,6 @@
+latex/Styles/
+latex/styles.zip
+latex/*.aux
+latex/*.xdv
+latex/*.log
+slides/eq/

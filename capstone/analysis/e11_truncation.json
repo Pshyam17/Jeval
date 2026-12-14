@@ -1,0 +1,5 @@
+{"candidates": 8760, "at_token_cap": 965, "at_cap_and_in_band": 11, "picked_by": {"cosine": 84, "epe": 84},
+ "segments_with_a_capped_pick": 84,
+ "definition": "at_token_cap: Qwen2.5-7B re-tokenisation of the stripped text has >= (2*budget + 16) - 1 tokens, budget = max(5, round(0.5*words))",
+ "qwen_tokens_per_word_candidates": {"mean": 1.650, "p99": 2.545, "max": 2.800, "share_over_1.6": 0.4878},
+ "longest_segment": {"words": 379, "bge_tokens_including_special": 479}}
